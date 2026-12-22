@@ -2333,12 +2333,10 @@ def iniciar_sessao(username, password, index):
             options.add_argument("--disable-background-timer-throttling")
             options.add_argument("--disable-renderer-backgrounding")
             options.add_argument("--disable-backgrounding-occluded-windows")
-            # O cliente Nitro precisa de WebGL; sem GPU no runner, o Chrome
-            # recente só usa o SwiftShader (software) com esta permissão.
-            # Sem isso o cliente pode ficar preso na tela de carregamento,
-            # sem nunca renderizar a interface.
-            options.add_argument("--enable-unsafe-swiftshader")
-            options.add_argument("--use-angle=swiftshader")
+            # Sem flags de WebGL por software por enquanto: forçar SwiftShader
+            # em 5 Chromes simultâneos pode saturar a CPU do runner e travar
+            # até a página de login. Reavaliar só se o diagnóstico mostrar o
+            # cliente preso na tela de carregamento.
 
             service = Service(ChromeDriverManager().install())
             marcar_etapa(index, "Criando ChromeDriver...", Fore.CYAN)
@@ -2350,7 +2348,8 @@ def iniciar_sessao(username, password, index):
             wait = WebDriverWait(driver, 25)
 
             try:
-                cookie_banner = wait.until(
+                # Banner ausente é o caso comum; não esperar 25s por ele.
+                cookie_banner = WebDriverWait(driver, 5).until(
                     EC.presence_of_element_located((By.ID, "cookie-law-container"))
                 )
                 try:
@@ -2368,11 +2367,56 @@ def iniciar_sessao(username, password, index):
                 pass
 
             marcar_etapa(index, "Preenchendo login...")
-            wait.until(EC.presence_of_element_located((By.NAME, "username"))).send_keys(username)
-            wait.until(EC.presence_of_element_located((By.NAME, "password"))).send_keys(password)
-            btn_login = wait.until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, ".btn.big.green.login-button"))
-            )
+            try:
+                campo_usuario = wait.until(EC.presence_of_element_located((
+                    By.CSS_SELECTOR,
+                    "input[name='username'], input[autocomplete='username'], "
+                    "input[placeholder*='suário' i], input[placeholder*='sername' i]",
+                )))
+                campo_usuario.send_keys(username)
+                campo_senha = wait.until(EC.presence_of_element_located((
+                    By.CSS_SELECTOR,
+                    "input[name='password'], input[type='password']",
+                )))
+                campo_senha.send_keys(password)
+                btn_login = wait.until(EC.presence_of_element_located((
+                    By.XPATH,
+                    "//*[contains(@class, 'login-button') or "
+                    "(self::button and normalize-space() = 'Entrar')]",
+                )))
+            except TimeoutException:
+                # Sem diagnóstico, um TimeoutException vazio não diz se a
+                # página é um desafio anti-bot, uma tela de erro ou se os
+                # campos de login mudaram de nome.
+                try:
+                    diag = driver.execute_script("""
+                        return {
+                            url: window.location.href,
+                            titulo: document.title || '',
+                            usuario: !!document.querySelector("input[name='username']"),
+                            senha: !!document.querySelector("input[type='password']"),
+                            botao: !!document.querySelector('.login-button'),
+                            iframes: document.querySelectorAll('iframe').length,
+                            texto: (document.body ? document.body.innerText : '')
+                                .replace(/\\s+/g, ' ').trim().slice(0, 300)
+                        };
+                    """)
+                    log(
+                        f"[Conta {index}] ⚠️ Login não localizado. Diagnóstico: "
+                        f"url={diag.get('url')!r}; título={diag.get('titulo')!r}; "
+                        f"campo_usuario={bool(diag.get('usuario'))}; "
+                        f"campo_senha={bool(diag.get('senha'))}; "
+                        f"botao_login={bool(diag.get('botao'))}; "
+                        f"iframes={diag.get('iframes')}; texto={diag.get('texto')!r}",
+                        Fore.YELLOW,
+                    )
+                except Exception as erro_diag:
+                    log(
+                        f"[Conta {index}] ⚠️ Login não localizado e o "
+                        f"diagnóstico falhou: {repr(erro_diag)}",
+                        Fore.YELLOW,
+                    )
+                raise
             driver.execute_script("arguments[0].click();", btn_login)
 
             time.sleep(5)
