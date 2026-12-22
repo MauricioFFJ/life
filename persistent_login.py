@@ -2240,73 +2240,79 @@ def monitorar_comandos(account_ids):
 
 
 
+
 # ---------- Sessão individual de cada conta ----------
 def verificar_sessao(driver, index, cliente_ausente_desde):
     """
-    Verifica exclusivamente a URL.
-    Se permanecer fora do Big Client por 120 segundos,
-    solicita o reinício da sessão.
+    Verifica a URL e a presença do elemento .purse-rec.
+    Retorna (continuar_sessao, quando_a_UI_sumiu).
     """
-    marcar_etapa(
-        index,
-        "Sessão: verificando URL...",
-        registrar=DEBUG_SESSAO
-    )
+    marcar_etapa(index, "Sessão: consultando URL e interface...", registrar=DEBUG_SESSAO)
 
-    url_atual = str(driver.execute_script(
-        "return window.location.href;"
-    ) or "")
+    estado = driver.execute_script("""
+        return {
+            url: window.location.href,
+            purse: !!document.querySelector('.purse-rec')
+        };
+    """)
 
-    dentro_bigclient = (
-        url_atual.rstrip("/") == URL_BIGCLIENT.rstrip("/")
-    )
+    url_atual = str(estado.get("url") or "")
+    tem_interface = bool(estado.get("purse"))
 
-    if not dentro_bigclient:
+    if not tem_interface:
+        if url_atual.rstrip("/") != URL_BIGCLIENT.rstrip("/"):
+            log(
+                f"[Conta {index}] ⚠️ Saiu do Big Client ({url_atual}). Relogando...",
+                Fore.YELLOW,
+            )
+            return False, cliente_ausente_desde
+
         if cliente_ausente_desde is None:
             cliente_ausente_desde = time.monotonic()
             log(
-                f"[Conta {index}] ⚠️ Fora do Big Client ({url_atual}). "
-                "Iniciando contagem de 120 segundos.",
+                f"[Conta {index}] ⚠️ Elemento .purse-rec não localizado; "
+                "os comandos continuarão com prioridade.",
                 Fore.YELLOW,
             )
 
-        tempo_fora = time.monotonic() - cliente_ausente_desde
+        tempo_ausente = time.monotonic() - cliente_ausente_desde
 
         marcar_etapa(
             index,
-            f"Sessão: fora do Big Client há {tempo_fora:.0f}s.",
+            "Sessão: interface temporariamente ausente.",
             Fore.YELLOW,
-            status="⚠️ Fora do Big Client",
-            registrar=False
+            status="🔄 Cliente carregando",
+            registrar=False,
         )
 
-        if tempo_fora >= 120:
+        if tempo_ausente >= 90:
             log(
-                f"[Conta {index}] ❌ Fora do Big Client por "
-                f"{tempo_fora:.0f}s. Relogando...",
+                f"[Conta {index}] ❌ Elemento .purse-rec indisponível "
+                f"por {tempo_ausente:.0f}s. Relogando...",
                 Fore.RED,
             )
             return False, cliente_ausente_desde
 
         return True, cliente_ausente_desde
 
-    # Retornou ao Big Client: reinicia a contagem.
     if cliente_ausente_desde is not None:
         log(
-            f"[Conta {index}] ✅ Retornou ao Big Client. "
-            "Contagem reiniciada.",
+            f"[Conta {index}] ✅ Elemento .purse-rec localizado novamente.",
             Fore.GREEN,
         )
+        if EXECUTAR_ACOES:
+            executar_acoes_no_quarto(driver, index)
 
     marcar_etapa(
         index,
-        "Sessão: Big Client confirmado.",
+        "Sessão: verificação concluída.",
         Fore.GREEN,
         status="✅ Online",
-        registrar=DEBUG_SESSAO
+        registrar=DEBUG_SESSAO,
     )
 
     return True, None
+
 
 
 def iniciar_sessao(username, password, index):
