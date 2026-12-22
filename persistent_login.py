@@ -2251,17 +2251,54 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
     """
     marcar_etapa(index, "Sessão: consultando URL e interface...", registrar=DEBUG_SESSAO)
     estado = driver.execute_script("""
+        const seletores = {
+            quartos: '.cursor-pointer.navigation-item.icon.icon-rooms',
+            navegacao: '.navigation-item',
+            chat: 'input.chat-input',
+            chat_placeholder: 'input[placeholder="Fale aqui..."]',
+            purse: '.purse-rec'
+        };
+        const achados = {
+            quartos: false, navegacao: false, chat: false,
+            chat_placeholder: false, purse: false
+        };
+        const textos = [];
+        const frames = [];
+        // O cliente pode viver dentro de um iframe da página do Big Client;
+        // procurar só no documento principal gera falso "interface ausente".
+        const visitar = (doc, profundidade) => {
+            if (!doc || profundidade > 3) return;
+            for (const [nome, seletor] of Object.entries(seletores)) {
+                try {
+                    if (doc.querySelector(seletor)) achados[nome] = true;
+                } catch (e) {}
+            }
+            try {
+                const texto = (doc.body ? doc.body.innerText : '')
+                    .replace(/\\s+/g, ' ').trim();
+                if (texto) textos.push(texto.slice(0, 240));
+            } catch (e) {}
+            let lista = [];
+            try { lista = Array.from(doc.querySelectorAll('iframe')); } catch (e) {}
+            for (const frame of lista) {
+                let src = '';
+                try { src = frame.src || ''; } catch (e) {}
+                frames.push(src.slice(0, 160));
+                try { visitar(frame.contentDocument, profundidade + 1); } catch (e) {}
+            }
+        };
+        visitar(document, 0);
         return {
             url: window.location.href,
             titulo: document.title || '',
-            quartos: !!document.querySelector('.cursor-pointer.navigation-item.icon.icon-rooms'),
-            navegacao: !!document.querySelector('.navigation-item'),
-            chat: !!document.querySelector('input.chat-input'),
-            chat_placeholder: !!document.querySelector('input[placeholder="Fale aqui..."]'),
-            purse: !!document.querySelector('.purse-rec'),
-            iframes: document.querySelectorAll('iframe').length,
-            texto: (document.body ? document.body.innerText : '')
-                .replace(/\\s+/g, ' ').trim().slice(0, 240)
+            quartos: achados.quartos,
+            navegacao: achados.navegacao,
+            chat: achados.chat,
+            chat_placeholder: achados.chat_placeholder,
+            purse: achados.purse,
+            iframes: frames.length,
+            frames: frames.join(' | ').slice(0, 300),
+            texto: textos.join(' || ').slice(0, 400)
         };
     """)
     url_atual = str(estado.get("url") or "")
@@ -2288,6 +2325,7 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
                 f"chat_placeholder={bool(estado.get('chat_placeholder'))}; "
                 f"purse={bool(estado.get('purse'))}; "
                 f"iframes={estado.get('iframes')}; "
+                f"frames={estado.get('frames')!r}; "
                 f"texto={estado.get('texto')!r}",
                 Fore.YELLOW,
             )
@@ -2297,7 +2335,10 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
         # O cliente pode demorar vários minutos para sair da tela de
         # carregamento no runner (5 Chromes simultâneos, WebGL por software).
         # Só relogar depois de uma ausência longa e contínua da interface.
-        if tempo_ausente >= 300:
+        # Relogar é caro agora: o login pode cair na verificação do
+        # Cloudflare e ficar 10 minutos esperando. Dar tempo de sobra
+        # para o cliente terminar de carregar antes de desistir da sessão.
+        if tempo_ausente >= 900:
             log(
                 f"[Conta {index}] ❌ Interface indisponível por {tempo_ausente:.0f}s. Relogando...",
                 Fore.RED,
