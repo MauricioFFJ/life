@@ -2249,12 +2249,23 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
     estado = driver.execute_script("""
         return {
             url: window.location.href,
+            titulo: document.title || '',
             quartos: !!document.querySelector('.cursor-pointer.navigation-item.icon.icon-rooms'),
-            chat: !!document.querySelector('input.chat-input')
+            navegacao: !!document.querySelector('.navigation-item'),
+            chat: !!document.querySelector('input.chat-input'),
+            chat_placeholder: !!document.querySelector('input[placeholder="Fale aqui..."]'),
+            purse: !!document.querySelector('.purse-rec'),
+            iframes: document.querySelectorAll('iframe').length,
+            texto: (document.body ? document.body.innerText : '')
+                .replace(/\\s+/g, ' ').trim().slice(0, 240)
         };
     """)
     url_atual = str(estado.get("url") or "")
-    tem_interface = bool(estado.get("quartos") or estado.get("chat"))
+    tem_interface = bool(
+        estado.get("quartos") or estado.get("navegacao")
+        or estado.get("chat") or estado.get("chat_placeholder")
+        or estado.get("purse")
+    )
 
     if not tem_interface:
         if url_atual.rstrip("/") != URL_BIGCLIENT.rstrip("/"):
@@ -2265,13 +2276,24 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
             cliente_ausente_desde = time.monotonic()
             log(
                 f"[Conta {index}] ⚠️ Interface principal não localizada; "
-                "os comandos continuarão com prioridade.",
+                "os comandos continuarão com prioridade. "
+                f"Diagnóstico: título={estado.get('titulo')!r}; "
+                f"quartos={bool(estado.get('quartos'))}; "
+                f"navegação={bool(estado.get('navegacao'))}; "
+                f"chat={bool(estado.get('chat'))}; "
+                f"chat_placeholder={bool(estado.get('chat_placeholder'))}; "
+                f"purse={bool(estado.get('purse'))}; "
+                f"iframes={estado.get('iframes')}; "
+                f"texto={estado.get('texto')!r}",
                 Fore.YELLOW,
             )
         tempo_ausente = time.monotonic() - cliente_ausente_desde
         marcar_etapa(index, "Sessão: interface temporariamente ausente.",
                      Fore.YELLOW, status="🔄 Cliente carregando", registrar=False)
-        if tempo_ausente >= 90:
+        # O cliente pode demorar vários minutos para sair da tela de
+        # carregamento no runner (5 Chromes simultâneos, WebGL por software).
+        # Só relogar depois de uma ausência longa e contínua da interface.
+        if tempo_ausente >= 300:
             log(
                 f"[Conta {index}] ❌ Interface indisponível por {tempo_ausente:.0f}s. Relogando...",
                 Fore.RED,
@@ -2311,6 +2333,12 @@ def iniciar_sessao(username, password, index):
             options.add_argument("--disable-background-timer-throttling")
             options.add_argument("--disable-renderer-backgrounding")
             options.add_argument("--disable-backgrounding-occluded-windows")
+            # O cliente Nitro precisa de WebGL; sem GPU no runner, o Chrome
+            # recente só usa o SwiftShader (software) com esta permissão.
+            # Sem isso o cliente pode ficar preso na tela de carregamento,
+            # sem nunca renderizar a interface.
+            options.add_argument("--enable-unsafe-swiftshader")
+            options.add_argument("--use-angle=swiftshader")
 
             service = Service(ChromeDriverManager().install())
             marcar_etapa(index, "Criando ChromeDriver...", Fore.CYAN)
