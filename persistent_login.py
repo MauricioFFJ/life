@@ -2298,6 +2298,14 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
             purse: achados.purse,
             iframes: frames.length,
             frames: frames.join(' | ').slice(0, 300),
+            canvas: document.querySelectorAll('canvas').length,
+            webgl: (() => {
+                try {
+                    const c = document.createElement('canvas');
+                    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+                } catch (e) { return false; }
+            })(),
+            elementos: document.querySelectorAll('*').length,
             texto: textos.join(' || ').slice(0, 400)
         };
     """)
@@ -2326,6 +2334,9 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
                 f"purse={bool(estado.get('purse'))}; "
                 f"iframes={estado.get('iframes')}; "
                 f"frames={estado.get('frames')!r}; "
+                f"canvas={estado.get('canvas')}; "
+                f"webgl={bool(estado.get('webgl'))}; "
+                f"elementos={estado.get('elementos')}; "
                 f"texto={estado.get('texto')!r}",
                 Fore.YELLOW,
             )
@@ -2379,10 +2390,11 @@ def iniciar_sessao(username, password, index):
             options.add_argument("--disable-background-timer-throttling")
             options.add_argument("--disable-renderer-backgrounding")
             options.add_argument("--disable-backgrounding-occluded-windows")
-            # Sem flags de WebGL por software por enquanto: forçar SwiftShader
-            # em 5 Chromes simultâneos pode saturar a CPU do runner e travar
-            # até a página de login. Reavaliar só se o diagnóstico mostrar o
-            # cliente preso na tela de carregamento.
+            # O cliente Nitro precisa de WebGL e o runner não tem GPU; sem
+            # esta permissão o Chrome recente não usa o SwiftShader
+            # (software) e o cliente pode nunca sair da tela inicial.
+            # Só a permissão, sem forçar o backend ANGLE.
+            options.add_argument("--enable-unsafe-swiftshader")
 
             service = Service(ChromeDriverManager().install())
             marcar_etapa(index, "Criando ChromeDriver...", Fore.CYAN)
