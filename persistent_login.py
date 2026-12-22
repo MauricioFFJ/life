@@ -2239,80 +2239,54 @@ def monitorar_comandos(account_ids):
         time.sleep(COMMAND_POLL_INTERVAL)
 
 
-
-
 # ---------- Sessão individual de cada conta ----------
 def verificar_sessao(driver, index, cliente_ausente_desde):
     """
-    Verifica a URL e a presença do elemento .purse-rec.
+    Uma chamada ao ChromeDriver consulta URL e estado da UI em conjunto.
     Retorna (continuar_sessao, quando_a_UI_sumiu).
     """
     marcar_etapa(index, "Sessão: consultando URL e interface...", registrar=DEBUG_SESSAO)
-
     estado = driver.execute_script("""
         return {
             url: window.location.href,
-            purse: !!document.querySelector('.purse-rec')
+            quartos: !!document.querySelector('.cursor-pointer.navigation-item.icon.icon-rooms'),
+            chat: !!document.querySelector('input.chat-input')
         };
     """)
-
     url_atual = str(estado.get("url") or "")
-    tem_interface = bool(estado.get("purse"))
+    tem_interface = bool(estado.get("quartos") or estado.get("chat"))
 
     if not tem_interface:
         if url_atual.rstrip("/") != URL_BIGCLIENT.rstrip("/"):
-            log(
-                f"[Conta {index}] ⚠️ Saiu do Big Client ({url_atual}). Relogando...",
-                Fore.YELLOW,
-            )
+            log(f"[Conta {index}] ⚠️ Saiu do Big Client ({url_atual}). Relogando...", Fore.YELLOW)
             return False, cliente_ausente_desde
 
         if cliente_ausente_desde is None:
             cliente_ausente_desde = time.monotonic()
             log(
-                f"[Conta {index}] ⚠️ Elemento .purse-rec não localizado; "
+                f"[Conta {index}] ⚠️ Interface principal não localizada; "
                 "os comandos continuarão com prioridade.",
                 Fore.YELLOW,
             )
-
         tempo_ausente = time.monotonic() - cliente_ausente_desde
-
-        marcar_etapa(
-            index,
-            "Sessão: interface temporariamente ausente.",
-            Fore.YELLOW,
-            status="🔄 Cliente carregando",
-            registrar=False,
-        )
-
+        marcar_etapa(index, "Sessão: interface temporariamente ausente.",
+                     Fore.YELLOW, status="🔄 Cliente carregando", registrar=False)
         if tempo_ausente >= 90:
             log(
-                f"[Conta {index}] ❌ Elemento .purse-rec indisponível "
-                f"por {tempo_ausente:.0f}s. Relogando...",
+                f"[Conta {index}] ❌ Interface indisponível por {tempo_ausente:.0f}s. Relogando...",
                 Fore.RED,
             )
             return False, cliente_ausente_desde
-
         return True, cliente_ausente_desde
 
     if cliente_ausente_desde is not None:
-        log(
-            f"[Conta {index}] ✅ Elemento .purse-rec localizado novamente.",
-            Fore.GREEN,
-        )
+        log(f"[Conta {index}] ✅ Interface do cliente recarregada.", Fore.GREEN)
         if EXECUTAR_ACOES:
             executar_acoes_no_quarto(driver, index)
 
-    marcar_etapa(
-        index,
-        "Sessão: verificação concluída.",
-        Fore.GREEN,
-        status="✅ Online",
-        registrar=DEBUG_SESSAO,
-    )
-
+    marcar_etapa(index, "Sessão: verificação concluída.", Fore.GREEN,
+                 status="✅ Online", registrar=DEBUG_SESSAO)
     return True, None
-
 
 
 def iniciar_sessao(username, password, index):
