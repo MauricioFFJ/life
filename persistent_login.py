@@ -324,6 +324,10 @@ class EnterIndeterminado(Exception):
     """A tentativa de ENTER gerou erro; a mensagem pode ou não ter sido enviada."""
 
 
+class VerificacaoSeguranca(Exception):
+    """A página de login está numa verificação de segurança (Cloudflare)."""
+
+
 def diagnosticar_chat(driver, account_id):
     """Coleta apenas sinais simples; não altera o quarto nem a aba."""
     marcar_etapa(account_id, "Diagnóstico: consultando URL e campos disponíveis...", Fore.YELLOW)
@@ -2314,7 +2318,8 @@ def verificar_sessao(driver, index, cliente_ausente_desde):
 def iniciar_sessao(username, password, index):
     # Escalona 5 contas por grupo; evita que contas 46–50 aguardem mais de
     # dois minutos só por usarem IDs absolutos altos.
-    time.sleep(((index - 1) % 5) * 3)
+    # Espaça os logins do grupo para não baterem todos no mesmo instante.
+    time.sleep(((index - 1) % 5) * 15)
 
     while True:
         driver = None
@@ -2410,6 +2415,19 @@ def iniciar_sessao(username, password, index):
                         f"iframes={diag.get('iframes')}; texto={diag.get('texto')!r}",
                         Fore.YELLOW,
                     )
+                    texto_diag = (
+                        f"{diag.get('titulo') or ''} {diag.get('texto') or ''}"
+                    ).lower()
+                    if (
+                        "just a moment" in texto_diag
+                        or "security verification" in texto_diag
+                        or "cloudflare" in texto_diag
+                    ):
+                        raise VerificacaoSeguranca(
+                            "verificação de segurança do Cloudflare na página de login"
+                        )
+                except VerificacaoSeguranca:
+                    raise
                 except Exception as erro_diag:
                     log(
                         f"[Conta {index}] ⚠️ Login não localizado e o "
@@ -2466,6 +2484,19 @@ def iniciar_sessao(username, password, index):
                         break
 
                 time.sleep(1)
+
+        except VerificacaoSeguranca:
+            # Repetir o login a cada poucos segundos só reforça o bloqueio.
+            # Esperar de verdade antes da próxima tentativa desta conta.
+            espera = max(60, int(os.getenv("CLOUDFLARE_BACKOFF_SECONDS", "600")))
+            log(
+                f"[Conta {index}] ⏳ Verificação de segurança (Cloudflare). "
+                f"Aguardando {espera}s antes de tentar de novo.",
+                Fore.YELLOW,
+            )
+            marcar_etapa(index, "Aguardando verificação de segurança esfriar.",
+                         Fore.YELLOW, status="⏳ Aguardando", registrar=False)
+            time.sleep(espera)
 
         except Exception as erro:
             log(f"[Conta {index}] ❌ Erro na sessão: {repr(erro)}", Fore.RED)
